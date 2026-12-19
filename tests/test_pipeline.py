@@ -1,5 +1,6 @@
 import datetime as dt
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -509,3 +510,69 @@ class TestShortRows:
         readings = data / "readings.csv"
         readings.write_text(readings.read_text() + "ST1\n", encoding="utf-8")
         assert run(data, tmp_path / "short.db")["readings_loaded"] == clean
+
+
+class TestTheOutputPath:
+    """Input problems all name the file, the line and the fix. The output path got none of it.
+
+    A missing directory produced sqlite's "unable to open database file", which names no path
+    and no remedy, and it arrived as a traceback rather than through the DataError exit that
+    every other bad-input case uses.
+    """
+
+    def test_a_missing_directory_is_explained(self, tmp_path):
+        data = tmp_path / "data"
+        generate(data)
+        with pytest.raises(pipeline_mod.DataError) as problem:
+            run(data, tmp_path / "nope" / "out.db")
+        assert "does not exist" in str(problem.value)
+        assert "Create the directory" in str(problem.value)
+
+    def test_a_directory_given_as_the_database_is_explained(self, tmp_path):
+        data = tmp_path / "data"
+        generate(data)
+        target = tmp_path / "adir"
+        target.mkdir()
+        with pytest.raises(pipeline_mod.DataError, match="is a directory"):
+            run(data, target)
+
+    def test_a_failed_move_leaves_no_building_file(self, tmp_path):
+        """The cleanup only covered the build. A failure at the move left the temp file behind,
+        which is the debris the build-then-move was there to avoid."""
+        data = tmp_path / "data"
+        generate(data)
+        target = tmp_path / "out.db"
+
+        def explode(self, other):
+            raise OSError("move failed")
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(Path, "replace", explode)
+            with pytest.raises(OSError):
+                run(data, target)
+        assert list(tmp_path.glob("*.building")) == []
+
+    def test_a_failed_move_leaves_the_previous_database_alone(self, tmp_path):
+        data = tmp_path / "data"
+        generate(data)
+        target = tmp_path / "out.db"
+        run(data, target)
+        before = target.read_bytes()
+
+        def explode(self, other):
+            raise OSError("move failed")
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(Path, "replace", explode)
+            with pytest.raises(OSError):
+                run(data, target)
+        assert target.read_bytes() == before
+
+    def test_an_ordinary_run_still_writes_the_database(self, tmp_path):
+        data = tmp_path / "data"
+        generate(data)
+        target = tmp_path / "sub" / "out.db"
+        target.parent.mkdir()
+        assert run(data, target)["trails"] == 6
+        assert target.exists()
+        assert list(target.parent.glob("*.building")) == []

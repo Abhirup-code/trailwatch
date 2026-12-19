@@ -184,6 +184,18 @@ def run(data_dir="data", db_path="trailwatch.db"):
     # database and an empty one in its place, which reads as a database with no trails in it
     # rather than as a failed run. The move is atomic within a directory, so a reader either sees
     # the previous database or the new one, never a half-written file.
+    # Every input problem above names the file, the line and the fix. The output path got none
+    # of that: a directory that does not exist produced "unable to open database file" from
+    # inside sqlite, which does not say which path it means or that creating the directory would
+    # fix it, and it came out as a traceback rather than through the DataError exit below.
+    if db.parent and not db.parent.exists():
+        raise DataError(
+            f"{db.parent} does not exist, so {db} cannot be written. "
+            f"Create the directory first, or choose a path inside one that exists."
+        )
+    if db.is_dir():
+        raise DataError(f"{db} is a directory. Give a path to a database file instead.")
+
     work = db.with_name(db.name + ".building")
     work.unlink(missing_ok=True)
     try:
@@ -192,10 +204,14 @@ def run(data_dir="data", db_path="trailwatch.db"):
             summary = _load(con, stations, trails, points, readings)
         finally:
             con.close()
+        # Inside the try: the move is the step that can still fail after a clean build, and
+        # leaving work behind there litters the output directory with a .building file that
+        # looks like a crashed run. The replace itself is atomic, so a reader sees the previous
+        # database or the new one, never a half-written file.
+        work.replace(db)
     except BaseException:
         work.unlink(missing_ok=True)
         raise
-    work.replace(db)
     return summary
 
 
