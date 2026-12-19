@@ -40,8 +40,13 @@ def validate_reading(row, station_ids, today=None):
     if row.get("station_id") not in station_ids:
         errors.append("unknown station")
     try:
-        day = dt.date.fromisoformat(row.get("date", ""))
-    except ValueError:
+        # TypeError as well as ValueError: csv.DictReader fills the columns a short row does not
+        # reach with None, and fromisoformat raises TypeError on that, not ValueError. One row
+        # with a missing trailing field used to end the whole load with a bare traceback, which
+        # is the opposite of what this function is for: a bad row belongs in rejected_readings
+        # with a reason beside it.
+        day = dt.date.fromisoformat(row.get("date") or "")
+    except (TypeError, ValueError):
         errors.append("bad date")
     else:
         # A station cannot report tomorrow's weather. A clock skewed at the source, or a typo in

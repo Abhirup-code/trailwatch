@@ -1,9 +1,11 @@
+import datetime as dt
 import sqlite3
 
 import pytest
 
 from trailwatch import pipeline as pipeline_mod
 from trailwatch.clock import today as today_utc
+from trailwatch.generate_data import generate
 from trailwatch.pipeline import run, validate_reading
 
 OK = {
@@ -455,3 +457,55 @@ def test_ci_tests_the_oldest_python_the_project_claims():
     oldest = ".".join(str(n) for n in trailwatch.MINIMUM_PYTHON)
     assert versions[0] == oldest, f"CI should start at {oldest}, the version the project claims"
     assert len(versions) > 1, "testing only the minimum proves nothing about later versions"
+
+
+class TestShortRows:
+    """A row with fewer fields than the header is the commonest way a hand-edited CSV breaks.
+
+    csv.DictReader fills what the row does not reach with None. Every numeric field already
+    survived that through _num, but the date did not: fromisoformat raises TypeError on None,
+    which no caller caught, so one short row ended the entire load with a traceback instead of
+    being rejected with a reason.
+    """
+
+    def test_a_missing_date_is_rejected_not_raised(self):
+        row = {"station_id": "S1", "date": None, "temp_c": "1",
+               "snow_depth_cm": "0", "wind_kph": "1", "precip_mm": "0"}
+        assert "bad date" in validate_reading(row, {"S1"}, today=dt.date(2026, 1, 1))
+
+    def test_an_absent_date_column_is_rejected_too(self):
+        row = {"station_id": "S1", "temp_c": "1", "snow_depth_cm": "0",
+               "wind_kph": "1", "precip_mm": "0"}
+        assert "bad date" in validate_reading(row, {"S1"}, today=dt.date(2026, 1, 1))
+
+    def test_an_empty_date_is_rejected(self):
+        row = {"station_id": "S1", "date": "", "temp_c": "1",
+               "snow_depth_cm": "0", "wind_kph": "1", "precip_mm": "0"}
+        assert "bad date" in validate_reading(row, {"S1"}, today=dt.date(2026, 1, 1))
+
+    def test_a_short_row_lands_in_rejected_readings(self, tmp_path):
+        """End to end: the load finishes, and the bad row is recorded with its reason."""
+        data = tmp_path / "data"
+        generate(data)
+        readings = data / "readings.csv"
+        readings.write_text(readings.read_text() + "ST1\n", encoding="utf-8")
+
+        db = tmp_path / "out.db"
+        summary = run(data, db)
+
+        assert summary["readings_loaded"] > 0
+        assert "bad date" in summary["rejections_by_reason"]
+        con = sqlite3.connect(db)
+        reasons = [r[0] for r in con.execute("SELECT reason FROM rejected_readings")]
+        con.close()
+        assert any("bad date" in r for r in reasons)
+
+    def test_a_short_row_does_not_lose_the_good_ones(self, tmp_path):
+        """The point of rejecting rather than raising: everything else still loads."""
+        data = tmp_path / "data"
+        generate(data)
+        clean = run(data, tmp_path / "clean.db")["readings_loaded"]
+
+        readings = data / "readings.csv"
+        readings.write_text(readings.read_text() + "ST1\n", encoding="utf-8")
+        assert run(data, tmp_path / "short.db")["readings_loaded"] == clean
