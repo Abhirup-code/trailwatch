@@ -153,10 +153,18 @@ def create_app(db_path="trailwatch.db"):
         # "No station" and "No data" look the same from outside and need opposite fixes: one is a
         # wrong station id in trails.csv, the other is a station that has not reported lately.
         if _station_missing(trail):
+            # An id that is blank and an id that is wrong are different mistakes in trails.csv
+            # and the message is the only thing that says which. Interpolating the value
+            # straight in produced "station  is not in stations.csv" for an empty cell, which
+            # reads as a rendering fault, and "station None" for a NULL, which leaks a Python
+            # value into something a person is meant to act on.
+            named = trail["station_id"]
+            reason = (f"station {named} is not in stations.csv" if named
+                      else "this trail has no station_id in trails.csv")
             result = {
                 "score": None,
                 "rating": "No station",
-                "reasons": [f"station {trail['station_id']} is not in stations.csv"],
+                "reasons": [reason],
                 "as_of": None,
                 "age_days": None,
             }

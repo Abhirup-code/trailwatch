@@ -387,3 +387,39 @@ class TestGeojsonForABrokenTrail:
         """They belong on the list; it is only the line that cannot be drawn."""
         listed = {t["trail_id"] for t in client.get("/api/trails").get_json()}
         assert listed == {"T_ZERO", "T_ONE", "T_OK"}
+
+
+class TestTheNoStationReason:
+    """A blank station id and a wrong one are different mistakes in trails.csv, and this
+    message is the only thing that says which. Interpolating the value straight in gave
+    "station  is not in stations.csv" for an empty cell and "station None" for a NULL."""
+
+    def build(self, tmp_path, station_id):
+        db = tmp_path / f"t{station_id!r}.db"
+        con = sqlite3.connect(db)
+        con.executescript(SCHEMA)
+        con.execute("INSERT INTO stations VALUES('S1','Alpha',47.0,-121.0)")
+        con.execute("INSERT INTO trails VALUES('T1','Trail','R',?)", (station_id,))
+        con.execute("INSERT INTO trail_points VALUES('T1',0,47.0,-121.0,100.0)")
+        con.execute("INSERT INTO trail_points VALUES('T1',1,47.1,-121.0,160.0)")
+        con.commit()
+        con.close()
+        return create_app(db).test_client().get("/api/trails").get_json()[0]
+
+    def test_a_wrong_id_is_named(self, tmp_path):
+        trail = self.build(tmp_path, "S404")
+        assert trail["rating"] == "No station"
+        assert trail["reasons"] == ["station S404 is not in stations.csv"]
+
+    def test_a_blank_id_says_the_cell_is_empty(self, tmp_path):
+        trail = self.build(tmp_path, "")
+        assert trail["rating"] == "No station"
+        assert trail["reasons"] == ["this trail has no station_id in trails.csv"]
+
+    def test_a_null_id_does_not_leak_the_word_none(self, tmp_path):
+        trail = self.build(tmp_path, None)
+        assert "None" not in trail["reasons"][0]
+        assert trail["reasons"] == ["this trail has no station_id in trails.csv"]
+
+    def test_a_working_station_is_untouched(self, tmp_path):
+        assert self.build(tmp_path, "S1")["rating"] != "No station"
