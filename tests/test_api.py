@@ -1,6 +1,10 @@
 import sqlite3
 
+import pytest
+
+from trailwatch.api import create_app
 from trailwatch.clock import today as today_utc
+from trailwatch.pipeline import SCHEMA
 
 
 def test_health(client):
@@ -336,3 +340,50 @@ def test_rejects_is_empty_rather_than_absent_on_clean_data(tmp_path):
     run(data, db)
     body = create_app(str(db)).test_client().get("/api/rejects").get_json()
     assert body == {"total": 0, "by_reason": {}, "showing": 0, "rejected": []}
+
+
+class TestGeojsonForABrokenTrail:
+    """A trail that exists but has no line is not a trail that does not exist.
+
+    Both used to answer "trail not found", which sent people hunting for a typo in an id that
+    was correct. A trail with no points is a real row in trails.csv with nothing in
+    trail_points.csv, which the loader already counts as trails_without_a_line.
+    """
+
+    @pytest.fixture
+    def client(self, tmp_path):
+        db = tmp_path / "t.db"
+        con = sqlite3.connect(db)
+        con.executescript(SCHEMA)
+        con.execute("INSERT INTO stations VALUES('S1','Alpha',47.0,-121.0)")
+        for tid, name in (("T_ZERO", "No points"), ("T_ONE", "One point"), ("T_OK", "Fine")):
+            con.execute("INSERT INTO trails VALUES(?,?,'R','S1')", (tid, name))
+        con.execute("INSERT INTO trail_points VALUES('T_ONE',0,47.0,-121.0,100.0)")
+        con.execute("INSERT INTO trail_points VALUES('T_OK',0,47.0,-121.0,100.0)")
+        con.execute("INSERT INTO trail_points VALUES('T_OK',1,47.1,-121.0,160.0)")
+        con.commit()
+        con.close()
+        return create_app(db).test_client()
+
+    def test_a_trail_that_is_not_there_is_404(self, client):
+        assert client.get("/api/trails/NOPE/geojson").status_code == 404
+
+    def test_a_trail_with_no_points_is_422_not_404(self, client):
+        response = client.get("/api/trails/T_ZERO/geojson")
+        assert response.status_code == 422
+        assert "has no line" in response.get_json()["error"]
+
+    def test_the_zero_case_says_points_not_point(self, client):
+        assert "0 points" in client.get("/api/trails/T_ZERO/geojson").get_json()["error"]
+
+    def test_one_point_still_reads_as_one_point(self, client):
+        assert "1 point," in client.get("/api/trails/T_ONE/geojson").get_json()["error"]
+
+    def test_a_trail_with_a_line_still_works(self, client):
+        body = client.get("/api/trails/T_OK/geojson").get_json()
+        assert len(body["geometry"]["coordinates"]) == 2
+
+    def test_the_broken_trails_are_still_listed(self, client):
+        """They belong on the list; it is only the line that cannot be drawn."""
+        listed = {t["trail_id"] for t in client.get("/api/trails").get_json()}
+        assert listed == {"T_ZERO", "T_ONE", "T_OK"}

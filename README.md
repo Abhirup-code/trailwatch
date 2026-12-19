@@ -41,7 +41,7 @@ Open http://127.0.0.1:5000 for the map.
 | `GET /api/trails` | all trails with length, elevation gain, score, rating, reasons, and the date of the reading behind them |
 | `GET /api/trails/<id>` | one trail |
 | `GET /api/trails.geojson` | every trail's line and conditions in one FeatureCollection, with a bbox |
-| `GET /api/trails/<id>/geojson` | trail line as GeoJSON, or 422 if it has fewer than two points |
+| `GET /api/trails/<id>/geojson` | trail line as GeoJSON, 404 if there is no such trail, or 422 if the trail exists but has fewer than two points |
 | `GET /api/stations` | every station, its newest reading, how old that is, and whether it is still reporting |
 | `GET /api/rejects` | the readings the loader threw away, counted by reason, with up to a hundred of the rows themselves |
 

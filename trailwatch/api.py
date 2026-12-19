@@ -310,11 +310,20 @@ def create_app(db_path="trailwatch.db"):
 
     @app.get("/api/trails/<trail_id>/geojson")
     def geojson(trail_id):
-        pts = points_for(trail_id)
-        if not pts:
+        # Whether the trail exists is a separate question from whether it has a line, and
+        # answering both with "trail not found" sent people looking for a typo in the id. A
+        # trail with no points at all is a real row in trails.csv with nothing in
+        # trail_points.csv, which is exactly what the loader counts as trails_without_a_line,
+        # so it is a known state of the data rather than a missing trail.
+        exists = db().execute(
+            "SELECT 1 FROM trails WHERE trail_id=?", (trail_id,)).fetchone() is not None
+        if not exists:
             return jsonify(error="trail not found"), 404
+        pts = points_for(trail_id)
         if len(pts) < MIN_TRAIL_POINTS:
-            return jsonify(error=f"trail {trail_id} has only {len(pts)} point, so it has no line"), 422
+            points = "point" if len(pts) == 1 else "points"
+            return jsonify(
+                error=f"trail {trail_id} has only {len(pts)} {points}, so it has no line"), 422
         return jsonify(feature(None, pts, {"trail_id": trail_id}))
 
     return app
